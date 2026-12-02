@@ -5,7 +5,7 @@ gather dbs and preprocess according to flowchart
 dbs are too heavy to be processed on R  
 
 Then R is used once db are well-filtered for processing and analysis  
-analysis on the SNDS server, using survival package and coxph function.  
+analysis on the SNDS server.  
 
 Main measures:  
 - outcome: pick up dates, events being SSRI, ATD_OTH, SWI_CLA
