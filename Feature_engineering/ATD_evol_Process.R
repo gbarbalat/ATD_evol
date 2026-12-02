@@ -9,6 +9,7 @@ library(stringr)
 library(purrr)
 library(ggplot2)
 library(survival)
+library(tidyr)
 
 grace <- 45
 LM_start <- 0 
@@ -55,6 +56,12 @@ HypSed <- c(
 merged_checks_recode <- read_sas(filename) 
 
 if (clean) {
+
+  
+  tmp_rip_first <- merged_checks_recode %>%
+    # Select ID and the variable of interest
+    select(ben_idt_ano, RIP_0_Length, RIP_2_Length) 
+  
 glimpse(merged_checks_recode)
 date_id_too_many_col <- c("ben_idt_ano", "BEN_RES_DPT", "MAX_TRT_DTD", "BEN_DCD_DTE", #"BEN_RES_COM","depcom",, "next_exe_date", "EXE_SOI_DTD"
                           #"PHA_ATC_CLA",  "PHA_ATC_LIB", "net_qsn", "PHA_FRM_LIB", "PSP_SPE_COD" ,
@@ -215,9 +222,18 @@ merged_checks_recode <- merged_checks_recode %>%
     )
   )  
 
-#recode First Prescriber, and remove NA in First_prescriber (2 occurences DPN_QLF issue: No First prescriber as start is not 0 on the db)
+#filter out BEN_RES_DPT="991" 
+id_overseas <- merged_checks_recode %>%
+  filter(BEN_RES_DPT=="991") %>%
+  pull(ben_idt_ano) %>% unique
+merged_checks_recode <- merged_checks_recode %>%
+  filter(!ben_idt_ano %in% id_overseas)
+
+#recode First Prescriber, and remove NA in First_prescriber (4 occurences DPN_QLF issue: No First prescriber as start is not 0 on the db)
 merged_checks_recode <- merged_checks_recode %>%
   filter(!is.na(PSP_SPE_COD)) %>%
+  filter(ben_idt_ano!="BaEzwe9hQqkmM_szW" & ben_idt_ano!="Bd67Qb6OEoog06oQw") %>%
+  
   mutate(First_Prescriber = case_when(PSP_SPE_COD %in% c(1,22,23) ~ "GP",
                                       PSP_SPE_COD %in% c(17,33,75) ~ "Psych",
                                       TRUE ~ "Other"))
@@ -225,15 +241,6 @@ merged_checks_recode <- merged_checks_recode %>%
 #Recode empty character cells as NA
 merged_checks_recode <- merged_checks_recode %>%
   mutate(across(where(is.character), ~ na_if(trimws(.), "")))
-
-#filter out BEN_RES_DPT="991" 2 individuals
-id_overseas <- merged_checks_recode %>%
-  filter(BEN_RES_DPT=="991") %>%
-  pull(ben_idt_ano) %>% unique
-merged_checks_recode <- merged_checks_recode %>%
-  filter(!ben_idt_ano %in% id_overseas)
-
-
 
 
 # Find BEN_IDT_ANO where age is < 18 or > 39
@@ -285,11 +292,11 @@ summary(merged_checks_recode$calc_stop)
 
 #look up individuals (BEN_IDT_ANO) that should be marked as censored or dead
 #in merged_checks_recode
-#those where calc_stop + grace < MAX_TRT_DTD or BEN_DCD_DTE
 censored_or_dead_ids <- merged_checks_recode %>%
   filter(
     (!is.na(MAX_TRT_DTD) & (calc_stop + grace > as.numeric(MAX_TRT_DTD-DT_FIRST_AD))) |
-      (!is.na(BEN_DCD_DTE) & (calc_stop + grace > as.numeric(BEN_DCD_DTE-DT_FIRST_AD)))
+      (!is.na(BEN_DCD_DTE) & (calc_stop  + grace > as.numeric(BEN_DCD_DTE-DT_FIRST_AD))) |
+       calc_stop >= LM_end
   ) %>%
   select(BEN_IDT_ANO, calc_stop, DT_FIRST_AD, MAX_TRT_DTD,BEN_DCD_DTE)
 
@@ -403,7 +410,7 @@ fn_merged_find_gp <- function(merged_find_gp, covar_set) {
 #round 1
 merged_find_gp <- merged_checks_recode3
 glimpse(merged_find_gp)
-covar_set <- c("First_Prescriber",
+covar_set <- c("First_Prescriber","PHA_ATC_LIB",
                
                #select(merged_find_gp,all_of(starts_with("Cumul"))) %>% colnames(),
                
@@ -418,6 +425,7 @@ covar_set <- c("First_Prescriber",
               select(merged_find_gp,all_of(ends_with("_cat"))) %>% colnames() #includes BEN_AMA_COD (age)
 )
 fn_merged_find_gp(merged_find_gp, covar_set)
+
 
 #round 2
 merged_find_gp2 <- merged_find_gp %>%
@@ -481,7 +489,7 @@ merged_find_gp2 <- merged_find_gp %>%
   )
 merged_find_gp2$FDEP20_quint <- as.character(merged_find_gp2$FDEP20_quint)
 glimpse(merged_find_gp2)
-covar_set2 <- c("First_Prescriber", 
+covar_set2 <- c("First_Prescriber", "PHA_ATC_LIB",
                 
                 "HasALDNonPsy", "HasALDPsy", "HasATMPInvAAH","HasC2S",
                 
@@ -634,7 +642,8 @@ colSums(is.na(merged_gp))
 merged_listwise <- merged_gp %>%
   select(-Nb_GP, -Nb_Psych, -FDEP20_quint, -P20_POP)
 #or na.omit
-merged_listwise <- na.omit(merged_gp %>% select(-unique_psy_meds)) 
+merged_listwise <- merged_gp %>% # Drop rows where NAs exist in ANY column EXCEPT psy_meds and event
+                             drop_na(-c(unique_psy_meds, event))
 
 
 
@@ -642,103 +651,152 @@ merged_listwise <- na.omit(merged_gp %>% select(-unique_psy_meds))
 #B0bZiV-OlT5nZ1B1W B-SclApBAH_FqrFdh B---DV4-HNQn4kVPX B-4VvGqbGHgPv1USA
 
 if (LM_end_anal=="_lastpu_") {
-collapsed_data <- merged_listwise %>%
-  #filter(BEN_IDT_ANO=="B-4VvGqbGHgPv1USA") %>%
   
-  group_by(BEN_IDT_ANO) %>%
+  collapsed_data <- merged_gp %>%
+    # Pre-calculate date differences to avoid repeated calculations and potential issues
+    # with date arithmetic inside mutate with different types.
+    mutate(
+      death_delay = as.numeric(BEN_DCD_DTE - DT_FIRST_AD),
+      max_trt_delay = as.numeric(MAX_TRT_DTD - DT_FIRST_AD)
+    ) %>%
+    mutate(
+      # 1- Initialize stop=calc_stop
+      stop = calc_stop,
+      
+      # 2- if stop>=365, then stop=366.5
+      stop = if_else(stop >= 365, 366.5, stop),
+      
+      # 3- if (stop + grace > death_delay) then event_num=0 and stop=death_delay
+      # We evaluate this condition sequentially. The first one met will apply its RHS.
+      event_num = case_when(
+        (stop + grace > death_delay) ~ 0,
+        # 4- if (stop + grace > max_trt_delay) then event_num=0 and stop=max_trt_delay
+        (stop + grace > max_trt_delay) ~ 0,
+        # 5- if stop > LM_end, then event_num=0
+        (stop > LM_end) ~ 0,
+        # 6- all other situation, event_num=1
+        TRUE ~ 1
+      ),
+      
+      # Update stop based on conditions 3 and 4.
+      # If condition 5 or 6 is met (and not 3 or 4), stop remains as set in step 2.
+      stop = case_when(
+        (stop + grace > death_delay) & (stop <= LM_end) ~ death_delay,
+        (stop + grace > max_trt_delay) & (stop <= LM_end) ~ max_trt_delay,
+        TRUE ~ stop
+      )
+    ) #%>%   select(-death_delay, -max_trt_delay)
   
-  mutate(
-    stop = calc_stop + grace,
-    stop = case_when(stop >= 365 ~ 366.5, #so that stop>start 
-                     TRUE ~ as.numeric(stop)),
-    
-    # Define event status based on your conditions
-    event_num = case_when(
-      # 1. If stop exceeds LM_end (administrative censoring)
-      stop >= LM_end ~ 0,
-      
-      # 2. If death date falls within the window
-      !is.na(BEN_DCD_DTE) & (stop > as.numeric(BEN_DCD_DTE - DT_FIRST_AD)) ~ 0,
-      
-      # 3. If max treatment duration falls within the window
-      !is.na(MAX_TRT_DTD) & (stop > as.numeric(MAX_TRT_DTD - DT_FIRST_AD)) ~ 0,
-      
-      # Default: event is 1 otherwise (now properly inside case_when)
-      TRUE ~ 1
-    )
-  ) %>%
-  ungroup
-} else if (LM_end_anal=="_lastsri_") {
-  collapsed_data <- merged_listwise %>%
-    group_by(BEN_IDT_ANO) %>%
-    mutate(
-      # 1. Stop calculation: no grace period, 
-      #this analysis is not about coverage but rough dates of 
-      # discontinuation or switches
-      stop = calc_stop,
-      stop = case_when(stop >= 365 ~ 366.5, 
-                       TRUE ~ as.numeric(stop)),
-      
-      # Event number and censoring logic
-      event_num = case_when(
-        # 6. Administrative censoring overrides everything if stop exceeds LM_end
-        stop >= LM_end ~ 0,
-        
-        # 2. SSRI death censoring condition
-        !event %in% c("SWI_", "ATD_") & !is.na(BEN_DCD_DTE) & (stop > as.numeric(BEN_DCD_DTE - DT_FIRST_AD)) ~ 0,
-        
-        # 3. SSRI max treatment censoring condition
-        !event %in% c("SWI_", "ATD_") & !is.na(MAX_TRT_DTD) & (stop > as.numeric(MAX_TRT_DTD - DT_FIRST_AD)) ~ 0,
-        
-        # 4. Otherwise if event is SSRI, event_num = 1
-        #event == "SSRI" ~ 1,
-        
-        # 5. Non-SSRI event codes (using grepl to catch ATD_ and SWI_ prefixes/values)
-        grepl("^ATD_", event) ~ 2,
-        grepl("^SWI_", event) ~ 3,
-        
-        # Fallback default if any other values exist
-        TRUE ~ 1
-      )
-    ) %>%
-    ungroup()
-} else if (LM_end_anal=="_lastatd_") {
-  collapsed_data <- merged_listwise %>%
-    group_by(BEN_IDT_ANO) %>%
-    mutate(
-      # 1. Stop calculation: no grace period, this analysis is not about coverage but rough dates of 
-      # discontinuation or switches
-      stop = calc_stop,
-      stop = case_when(stop >= 365 ~ 366.5, 
-                       TRUE ~ as.numeric(stop)),
-      # Event number and censoring logic
-      event_num = case_when(
-        # 6. Administrative censoring overrides everything if stop exceeds LM_end
-        stop >= LM_end ~ 0,
-        
-        # 2. SSRI/ATD death censoring condition
-        !event %in% c("SWI_") & !is.na(BEN_DCD_DTE) & (stop > as.numeric(BEN_DCD_DTE - DT_FIRST_AD)) ~ 0,
-        
-        # 3. SSRI/ATD max treatment censoring condition
-        !event %in% c("SWI_") & !is.na(MAX_TRT_DTD) & (stop > as.numeric(MAX_TRT_DTD - DT_FIRST_AD)) ~ 0,
-        
-        # # 4. Otherwise if event is SSRI/ATD, event_num = 1
-        # event %in% c("SSRI","ATD_") ~ 1,
-        
-        # 5. Non-ATD event codes (using grepl to catch SWI_ prefixes/values)
-        grepl("^SWI_", event) ~ 2,
-        
-        # Fallback default if any other values exist
-        TRUE ~ 1
-      )
-    ) %>%
-    ungroup()
-}
+  # Check the result
+summary(collapsed_data$stop); hist(collapsed_data$stop); 
+table(collapsed_data$event_num)
 
-tmp <- collapsed_data %>%
-  select(BEN_IDT_ANO, DT_FIRST_AD, MAX_TRT_DTD, BEN_DCD_DTE, 
-         calc_stop,  stop, event, event_num
-         )
-hist(collapsed_data$stop);table(collapsed_data$event_num); summary(collapsed_data$stop)
 hist(collapsed_data %>% filter(event_num==1) %>% pull(stop))
+hist(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+summary(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+tmp <- collapsed_data %>% filter(event_num==0)
+
+} else if (LM_end_anal=="_lastsri_") {
+  
+  collapsed_data <- merged_gp %>%
+    # Pre-calculate date differences to avoid repeated calculations and potential issues
+    # with date arithmetic inside mutate with different types.
+    mutate(
+      death_delay = as.numeric(BEN_DCD_DTE - DT_FIRST_AD),
+      max_trt_delay = as.numeric(MAX_TRT_DTD - DT_FIRST_AD)
+    ) %>%
+    mutate(
+      # 1- Initialize stop=calc_stop
+      stop = calc_stop,
+      
+      # 2- if stop>=365, then stop=366.5
+      stop = if_else(stop >= 365, 366.5, stop),
+      
+      # 3- if (stop + grace > death_delay) then event_num=0 and stop=death_delay
+      # We evaluate this condition sequentially. The first one met will apply its RHS.
+      event_num = case_when(
+        (stop + grace > death_delay) ~ 0,
+        # 4- if (stop + grace > max_trt_delay) then event_num=0 and stop=max_trt_delay
+        (stop + grace > max_trt_delay) ~ 0,
+        # 5- if stop > LM_end, then event_num=0
+        (stop > LM_end) ~ 0,
+        event=="ATD_" ~ 2,
+        event=="SWI_" ~ 3,
+        
+        # 6- all other situation, event_num=1
+        TRUE ~ 1
+      ),
+      
+      # Update stop based on conditions 3 and 4.
+      # If condition 5 or 6 is met (and not 3 or 4), stop remains as set in step 2.
+      stop = case_when(
+        (stop + grace > death_delay) & (stop <= LM_end) & !event %in% c("SWI_", "ATD_") ~ death_delay,
+        (stop + grace > max_trt_delay) & (stop <= LM_end) & !event %in% c("SWI_", "ATD_")  ~ max_trt_delay,
+        TRUE ~ stop
+      )
+    ) #%>%   select(-death_delay, -max_trt_delay)
+  
+  # Check the result
+  summary(collapsed_data$stop); hist(collapsed_data$stop); 
+  table(collapsed_data$event_num)
+  
+  hist(collapsed_data %>% filter(event_num==1) %>% pull(stop))
+  hist(collapsed_data %>% filter(event_num==2) %>% pull(stop));   summary(collapsed_data %>% filter(event_num==2) %>% pull(stop))
+  hist(collapsed_data %>% filter(event_num==3) %>% pull(stop))
+  
+  hist(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+  summary(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+  tmp <- collapsed_data %>% filter(event_num==2)
+  
+} else if (LM_end_anal=="_lastatd_") {
+  
+  
+  collapsed_data <- merged_gp %>%
+    # Pre-calculate date differences to avoid repeated calculations and potential issues
+    # with date arithmetic inside mutate with different types.
+    mutate(
+      death_delay = as.numeric(BEN_DCD_DTE - DT_FIRST_AD),
+      max_trt_delay = as.numeric(MAX_TRT_DTD - DT_FIRST_AD)
+    ) %>%
+    mutate(
+      # 1- Initialize stop=calc_stop
+      stop = calc_stop,
+      
+      # 2- if stop>=365, then stop=366.5
+      stop = if_else(stop >= 365, 366.5, stop),
+      
+      # 3- if (stop + grace > death_delay) then event_num=0 and stop=death_delay
+      # We evaluate this condition sequentially. The first one met will apply its RHS.
+      event_num = case_when(
+        (stop + grace > death_delay) ~ 0,
+        # 4- if (stop + grace > max_trt_delay) then event_num=0 and stop=max_trt_delay
+        (stop + grace > max_trt_delay) ~ 0,
+        # 5- if stop > LM_end, then event_num=0
+        (stop > LM_end) ~ 0,
+        event=="SWI_" ~ 2,
+        
+        # 6- all other situation, event_num=1
+        TRUE ~ 1
+      ),
+      
+      # Update stop based on conditions 3 and 4.
+      # If condition 5 or 6 is met (and not 3 or 4), stop remains as set in step 2.
+      stop = case_when(
+        (stop + grace > death_delay) & (stop <= LM_end) & !event %in% c("SWI_") ~ death_delay,
+        (stop + grace > max_trt_delay) & (stop <= LM_end) & !event %in% c("SWI_")  ~ max_trt_delay,
+        TRUE ~ stop
+      )
+    ) #%>%   select(-death_delay, -max_trt_delay)
+  
+  # Check the result
+  summary(collapsed_data$stop); hist(collapsed_data$stop); 
+  table(collapsed_data$event_num)
+  
+  hist(collapsed_data %>% filter(event_num==1) %>% pull(stop))
+  hist(collapsed_data %>% filter(event_num==2) %>% pull(stop));   summary(collapsed_data %>% filter(event_num==2) %>% pull(stop))
+
+  hist(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+  summary(collapsed_data %>% filter(event_num==0) %>% pull(stop))
+  tmp <- collapsed_data %>% filter(event_num==2)
+}
 save(collapsed_data, file=paste0("./sasdata1/collapsed_data", LM_end_anal, grace, ".RData"))
