@@ -171,7 +171,7 @@ proc sort data=work.merged_checks_recode5 out=work.sorted_data;
 run;
 
 /* 2. Identify first ATD_ event and grab next row's specialty using POINT */
-data sasdata1.chgto_ATD (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_ATD_DATE);
+data sasdata1.chgto_ATD (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_ATD_DATE psy_meds);
     /* Read the sorted data normally to move observation by observation */
     set work.sorted_data nobs=total_obs;
     by BEN_IDT_ANO;
@@ -248,7 +248,7 @@ SKIP_ROW:
 run;
 
 /* 2. Identify first SWI_ event and grab next row's specialty using POINT */
-data sasdata1.chgto_SWI (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_SWI_DATE);
+data sasdata1.chgto_SWI (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_SWI_DATE psy_meds);
     /* Read the sorted data normally to move observation by observation */
     set work.sorted_data nobs=total_obs;
     by BEN_IDT_ANO;
