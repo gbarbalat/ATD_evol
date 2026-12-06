@@ -58,7 +58,35 @@ proc sort data=work.merged_checks_recode2;
 run;
 
 data work.merged_checks_recode3;
+    set work.merged_checks_recode2;
+    by ben_idt_ano start;
+    
+    retain stop_found;
+    if first.ben_idt_ano then stop_found = 0;
+    
+    /* Sequential evaluation for stop */
+    if stop_found = 0 then do;
+        keep_row = 1;
 
+        /* stop at first switch */
+        if (stop - start) > grace_adm then do; 
+            calc_stop = start; 
+            stop_found = 1;
+			keep_row = 0;
+			call missing(psy_meds, event);
+        end;
+		else if event = 'ATD_' or event = 'SWI_' then do;
+			calc_stop = stop;
+			stop_found = 1;
+		end; 
+        else if last.ben_idt_ano then do;
+            calc_stop = stop;
+            stop_found = 1;
+			keep_row = 0;
+        end;
+    end;
+    else keep_row = 0;
+run;
 
 
 
@@ -87,41 +115,7 @@ proc sort data=work.merged_checks_recode4;
     by ben_idt_ano start; /* Replace start_date with your chronological variable */
 run;
 
-data work.merged_checks_recode5;
-    /* 1. Read the dataset */
-    set work.merged_checks_recode4;
-    by ben_idt_ano;
 
-    /* 2. Initialize a temporary counter variable for each new patient ID */
-    /* RETAIN ensures 'stop_count' isn't reset to missing automatically */
-    retain stop_count 0;
-    
-    /* If it's the first row of a new patient, reset the count to 0 */
-    if first.ben_idt_ano then stop_count = 0;
-
-    /* 3. Determine if we should output this row based on previous rows */
-    /* 
-       We output the row if:
-       A) stop_found is 0 (it hasn't happened yet)
-       OR
-       B) stop_found is 1 AND this is the first time we've seen it for this patient (stop_count == 0)
-    */
-    if stop_found = 0 or (stop_found = 1 and stop_count = 0) then do;
-        output;
-    end;
-
-    /* 4. Update the counter if the current row triggered a stop */
-    if stop_found = 1 then stop_count = stop_count + 1;
-    
-    /* 
-       Crucial Note: Because of RETAIN, stop_count will now stay >= 1 
-       for the rest of this patient's rows, meaning the condition in Step 3 
-       will fail for all subsequent records, and they will not be output.
-    */
-
-    /* 5. Clean up the temporary counter variable so it's not in the final table */
-    drop stop_count;
-run;
 
 /* 1. Sort the data to ensure it is chronological by patient */
 /* NOTE: I've used 'START' in the PROC SORT based on your previous snippet */
