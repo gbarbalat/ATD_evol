@@ -115,164 +115,94 @@ proc sort data=work.merged_checks_recode4;
     by ben_idt_ano start; /* Replace start_date with your chronological variable */
 run;
 
+data work.merged_checks_recode5;
+    set work.merged_checks_recode4;
+    by ben_idt_ano;
 
+    /* Track the number of rows elapsed since the first stop_found = 1 */
+    /* 0 = stop_found=1 has not happened yet */
+    /* 1 = current row is the first stop_found=1 */
+    /* 2 = current row is the immediate next row (N+1) */
+    retain rows_since_stop 0;
 
-/* 1. Sort the data to ensure it is chronological by patient */
-/* NOTE: I've used 'START' in the PROC SORT based on your previous snippet */
-proc sort data=work.merged_checks_recode5 out=work.sorted_data;
-    by BEN_IDT_ANO START; 
+    if first.ben_idt_ano then rows_since_stop = 0;
+
+    /* Trigger counter on the first stop_found = 1, or increment if already triggered */
+    if rows_since_stop > 0 then rows_since_stop + 1;
+    else if stop_found = 1 then rows_since_stop = 1;
+
+    /* Output all rows prior to stop (0), the stop row itself (1), and the N+1 row (2) */
+    if rows_since_stop <= 2 then output;
+
+    drop rows_since_stop;
 run;
 
-/* 2. Identify first ATD_ event and grab next row's specialty using POINT */
-data sasdata1.chgto_ATD (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_ATD_DATE psy_meds);
-    /* Read the sorted data normally to move observation by observation */
-    set work.sorted_data nobs=total_obs;
+
+/* Step 1: Sort descending within each patient so the "next" row comes immediately BEFORE */
+proc sort data=work.merged_checks_recode5 out=work.rev_sorted;
+    by BEN_IDT_ANO descending START;
+run;
+
+/* Step 2: Grab the next row's PSP_SPE_COD using LAG, then restore chronological order */
+data work.with_next;
+    set work.rev_sorted;
     by BEN_IDT_ANO;
 
-    /* --- NEW RETAIN FLAGS --- */
-    /* flag_found_first_atd: Tracks if we have already processed the first ATD_ (stops processing for ID) */
-    /* flag_swi_before: Tracks if a SWI_ event was encountered BEFORE the first ATD_ */
+    /* LAG in reverse order = LEAD (next row) in forward order */
+    PSP_next = lag(PSP_SPE_COD);
+    if first.BEN_IDT_ANO then call missing(PSP_next);
+run;
+
+proc sort data=work.with_next out=work.sorted_data;
+    by BEN_IDT_ANO START;
+run;
+
+/* Step 3: Extract first ATD_ (excluding patients with prior SWI_) */
+data sasdata1.chgto_ATD (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_ATD_DATE psy_meds);
+    set work.sorted_data;
+    by BEN_IDT_ANO;
+
     retain flag_found_first_atd 0
            flag_swi_before 0;
 
-    /* Reset flags at the start of each new patient ID */
     if first.BEN_IDT_ANO then do;
         flag_found_first_atd = 0;
         flag_swi_before = 0;
     end;
 
-    /* --- NEW LOGIC: Detect SWI_ event BEFORE processing ATD_ logic --- */
-    /* If the current row is SWI_ and we haven't found an ATD_ yet */
-    if event = "SWI_" and flag_found_first_atd = 0 then do;
-        flag_swi_before = 1; /* Set the block flag */
-    end;
-    /* ------------------------------------------------------------ */
+    if event = "SWI_" and flag_found_first_atd = 0 then flag_swi_before = 1;
 
+    if flag_found_first_atd = 1 or flag_swi_before = 1 then delete;
 
-    /* --- UPDATED EXECUTION LOGIC --- */
-
-    /* A) If we have already found the first ATD_, or IF A SWI_ OCCURRED FIRST: */
-    /* We skip processing entirely for this observation. */
-    if flag_found_first_atd = 1 or flag_swi_before = 1 then goto SKIP_ROW;
-
-
-    /* B) Check if the current row is the FIRST ATD_ occurrence 
-          (Note: If execution reached here, flag_swi_before MUST be 0) */
     if event = "ATD_" and flag_found_first_atd = 0 then do;
-
-        /* Mark that we found it so we ignore any future events for this ID */
         flag_found_first_atd = 1;
-
-        /* Capture current row info */
-        BEN_IDT_ANO = BEN_IDT_ANO;
-        /* Ensure you use the correct date variable name here (START vs START_DATE) */
-        FIRST_ATD_DATE = START; 
+        FIRST_ATD_DATE = STOP;
         PSP_cur = PSP_SPE_COD;
-
-        /* Now, we need the value from the absolute NEXT physical row. */
-        next_obs_num = _n_ + 1;
-
-        /* --- START INTERNAL SUB-LOOP (POINT) --- */
-        /* Check if the next observation exists */
-        if next_obs_num <= total_obs then do;
-            
-            /* Read the NEXT physical observation temporarily */
-            set work.sorted_data point=next_obs_num nobs=total_obs_check;
-            
-            /* We don't need to check the ID here because the sort order 
-               guarantees the next observation belongs to the same patient
-               (unless it's the very last row of the entire dataset).
-               If it is the last row, the condition above handles it. */
-            
-            PSP_next = PSP_SPE_COD; /* Grab specialty from the next row */
-        end;
-        else do;
-            /* No next row exists (it's the very last row of sorted data) */
-            PSP_next = ""; 
-        end;
-        /* --- END INTERNAL SUB-LOOP --- */
-
-        /* Output this specific observation to the new dataset. */
-        output sasdata1.chgto_ATD;
+        output;
     end;
-
-SKIP_ROW:
-    /* Label jumped to if we already found the first ATD_ OR if SWI_ was found first */
 run;
 
-/* 2. Identify first SWI_ event and grab next row's specialty using POINT */
 data sasdata1.chgto_SWI (keep=BEN_IDT_ANO PSP_cur PSP_next FIRST_SWI_DATE psy_meds);
-    /* Read the sorted data normally to move observation by observation */
-    set work.sorted_data nobs=total_obs;
+    set work.sorted_data;
     by BEN_IDT_ANO;
 
-    /* --- RETAIN FLAGS --- */
-    /* flag_found_first_swi: Tracks if we have already processed the first SWI_ (stops processing for ID) */
-    /* flag_atd_before: Tracks if an ATD_ event was encountered BEFORE the first SWI_ */
     retain flag_found_first_swi 0
            flag_atd_before 0;
 
-    /* Reset flags at the start of each new patient ID */
     if first.BEN_IDT_ANO then do;
         flag_found_first_swi = 0;
         flag_atd_before = 0;
     end;
 
-    /* --- LOGIC: Detect ATD_ event BEFORE processing SWI_ logic --- */
-    /* If the current row is ATD_ and we haven't found a SWI_ yet */
-    if event = "ATD_" and flag_found_first_swi = 0 then do;
-        flag_atd_before = 1; /* Set the block flag */
-    end;
-    /* ------------------------------------------------------------ */
+    /* Block patient if ATD_ occurs before any SWI_ */
+    if event = "ATD_" and flag_found_first_swi = 0 then flag_atd_before = 1;
 
+    if flag_found_first_swi = 1 or flag_atd_before = 1 then delete;
 
-    /* --- EXECUTION LOGIC --- */
-
-    /* A) If we have already found the first SWI_, or IF AN ATD_ OCCURRED FIRST: */
-    /* We skip processing entirely for this observation. */
-    if flag_found_first_swi = 1 or flag_atd_before = 1 then goto SKIP_ROW;
-
-
-    /* B) Check if the current row is the FIRST SWI_ occurrence 
-          (Note: If execution reached here, flag_atd_before MUST be 0) */
     if event = "SWI_" and flag_found_first_swi = 0 then do;
-
-        /* Mark that we found it so we ignore any future events for this ID */
         flag_found_first_swi = 1;
-
-        /* Capture current row info */
-        BEN_IDT_ANO = BEN_IDT_ANO;
-        /* Ensure you use the correct date variable name here (START vs START_DATE) */
-        FIRST_SWI_DATE = START; 
+        FIRST_SWI_DATE = STOP;
         PSP_cur = PSP_SPE_COD;
-
-        /* Now, we need the value from the absolute NEXT physical row. */
-        next_obs_num = _n_ + 1;
-
-        /* --- START INTERNAL SUB-LOOP (POINT) --- */
-        /* Check if the next observation exists */
-        if next_obs_num <= total_obs then do;
-            
-            /* Read the NEXT physical observation temporarily */
-            set work.sorted_data point=next_obs_num nobs=total_obs_check;
-            
-            /* We don't need to check the ID here because the sort order 
-               guarantees the next observation belongs to the same patient
-               (unless it's the very last row of the entire dataset).
-               If it is the last row, the condition above handles it. */
-            
-            PSP_next = PSP_SPE_COD; /* Grab specialty from the next row */
-        end;
-        else do;
-            /* No next row exists (it's the very last row of sorted data) */
-            PSP_next = ""; 
-        end;
-        /* --- END INTERNAL SUB-LOOP --- */
-
-        /* Output this specific observation to the new dataset. */
-        output sasdata1.chgto_SWI;
+        output;
     end;
-
-SKIP_ROW:
-    /* Label jumped to if we already found the first SWI_ OR if ATD_ was found first */
 run;
