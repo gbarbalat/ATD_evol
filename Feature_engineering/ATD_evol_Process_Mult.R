@@ -18,36 +18,6 @@ clean <- FALSE
 LM_end_anal <- "_lastpu_" #"_lastpu_" "_lastatd_" "_lastsri_" 
 filename <- paste0("./sasdata1/merged_mult" , LM_end_anal , grace, ".sas7bdat")# 
 
-# Antipsychotics
-APsych <- c(
-  "AMISULPRIDE", "ARIPIPRAZOLE", "CLOZAPINE", "OLANZAPINE", 
-  "QUETIAPINE", "RISPERIDONE", "SULPIRIDE", "TIAPRIDE"
-)
-
-# Antidepressants
-ATD <- c(
-  "CITALOPRAM", "CLOMIPRAMINE", "ESCITALOPRAM", "FLUOXETINE", 
-  "FLUVOXAMINE", "MILNACIPRAN", "MIRTAZAPINE", "MOCLOBEMIDE", 
-  "PAROXETINE", "SERTRALINE", "TIANEPTINE", "VENLAFAXINE"
-)
-
-# Antiepileptics / Mood Stabilizers
-AEpi <- c(
-  "ACIDE VALPROIQUE", "CARBAMAZEPINE", "GABAPENTINE", "LAMOTRIGINE", 
-  "LEVETIRACETAM", "OXCARBAZEPINE", "TOPIRAMATE", "VALPROIQUE ACIDE"
-)
-
-# Anxiolytics
-Anx <- c(
-  "ALPRAZOLAM", "BROMAZEPAM", "DIAZEPAM", "HYDROXYZINE", 
-  "LORAZEPAM", "PRAZEPAM"
-)
-
-# Hypnotics and Sedatives
-HypSed <- c(
-  "LOPRAZOLAM", "LORMETAZEPAM", "ZOLPIDEM", "ZOPICLONE"
-)
-
 
 #merged_checks_recode ----
 #explore #cols, col names, unique values, tables, NA/distributions; NA in ID and col; 
@@ -586,7 +556,7 @@ if (clean) {
 merged_gp <- merged_find_gp2 %>%
   select(BEN_IDT_ANO, BEN_RES_DPT, calc_stop, stop, start, DT_FIRST_AD,
          BEN_DCD_DTE, MAX_TRT_DTD,
-         all_of(categ_var),all_of(num_var), 
+         all_of(categ_var),all_of(num_var), grace_adm,
          psy_meds, event) 
 rm(merged_find_gp2)
 colSums(is.na(merged_gp))
@@ -694,10 +664,10 @@ if (LM_end_anal=="_lastpu_") {
   
   MRow_data <- merged_gp %>%
     
-    #filter(BEN_IDT_ANO=="BHji3CgxLu4SH-EW9") %>% #B--7OTr5eh2KAAZB1 B---DV4-HNQn4kVPX B--0mv4X1n0FeWrTp B--2kAo3JfSKkHwHc B--7OTr5eh2KAAZB1
+    #filter(BEN_IDT_ANO=="B2Bi6oCKi-ObBRkL6") %>% #B--7OTr5eh2KAAZB1 B---DV4-HNQn4kVPX B--0mv4X1n0FeWrTp B--2kAo3JfSKkHwHc B--7OTr5eh2KAAZB1
     #B-0E3ZXglk5xCnJvp B6YJPGpVhvbhEaESm B9wWHy4LDkHF5tEBp BHji3CgxLu4SH-EW9 B_NhWLutTP5ot6Ktx 
-    #B--HVZ5-ALKkfwB0l B-aU1gvw3Thso5nhU
-    
+    #B--HVZ5-ALKkfwB0l B-aU1gvw3Thso5nhU BHji3CgxLu4SH-EW9 B2Bi6oCKi-ObBRkL6 B-etTxIHzKgBJ4q4G
+     
     # 1. Pre-calculate date differences (as numeric days)
     mutate(
       death_delay = as.numeric(BEN_DCD_DTE - DT_FIRST_AD),
@@ -715,16 +685,16 @@ if (LM_end_anal=="_lastpu_") {
       # --- Start of Requested Logic ---
       
       # Check Death Condition
-      stop = if_else(start + grace > death_delay, death_delay, stop),
-      event_num = if_else(start + grace > death_delay, 0, event_num),
+      stop = if_else(start + grace_adm > death_delay, death_delay, stop),
+      event_num = if_else(start + grace_adm > death_delay, 0, event_num),
       
       # Check Max Treatment Condition
-      stop = if_else(start + grace > max_trt_delay, max_trt_delay, stop),
-      event_num = if_else(start + grace > max_trt_delay, 0, event_num),
+      stop = if_else(start + grace_adm > max_trt_delay, max_trt_delay, stop),
+      event_num = if_else(start + grace_adm > max_trt_delay, 0, event_num),
       
       # Grace Period Expiry Check
-      stop = if_else(stop > start + grace, start+0.5, stop),
-      event_num = if_else(stop > start + grace, 1, event_num),
+      stop = if_else(stop > start + grace_adm, start+0.5, stop),
+      event_num = if_else(stop > start + grace_adm, 1, event_num),
       
       # Study End (LM_end) Check
       stop = if_else(stop > LM_end, LM_end, stop),
@@ -752,8 +722,6 @@ if (LM_end_anal=="_lastpu_") {
     mutate(
       stop = if_else(start >= stop, start + 0.5, stop)
     )
-  
-  
   
   tmp <- MRow_data %>% select(BEN_IDT_ANO, start, stop, event, event_num, psy_meds, death_delay, max_trt_delay)
   
@@ -790,16 +758,16 @@ if (LM_end_anal=="_lastpu_") {
       # --- Start of Requested Logic ---
       
       # Check Death Condition
-      stop = if_else(start + grace > death_delay, death_delay, stop),
-      event_num = if_else(start + grace > death_delay, 0, event_num),
+      stop = if_else(start + grace_adm > death_delay, death_delay, stop),
+      event_num = if_else(start + grace_adm > death_delay, 0, event_num),
       
       # Check Max Treatment Condition
-      stop = if_else(start + grace > max_trt_delay, max_trt_delay, stop),
-      event_num = if_else(start + grace > max_trt_delay, 0, event_num),
+      stop = if_else(start + grace_adm > max_trt_delay, max_trt_delay, stop),
+      event_num = if_else(start + grace_adm > max_trt_delay, 0, event_num),
       
       # Grace Period Expiry Check
-      stop = if_else(stop > start + grace, start+0.5, stop),
-      event_num = if_else(stop > start + grace, 1, event_num),
+      stop = if_else(stop > start + grace_adm, start+0.5, stop),
+      event_num = if_else(stop > start + grace_adm, 1, event_num),
       
       # Study End (LM_end) Check
       stop = if_else(stop > LM_end, LM_end, stop),
@@ -884,16 +852,16 @@ if (LM_end_anal=="_lastpu_") {
       # --- Start of Requested Logic ---
       
       # Check Death Condition
-      stop = if_else(start + grace > death_delay, death_delay, stop),
-      event_num = if_else(start + grace > death_delay, 0, event_num),
+      stop = if_else(start + grace_adm > death_delay, death_delay, stop),
+      event_num = if_else(start + grace_adm > death_delay, 0, event_num),
       
       # Check Max Treatment Condition
-      stop = if_else(start + grace > max_trt_delay, max_trt_delay, stop),
-      event_num = if_else(start + grace > max_trt_delay, 0, event_num),
+      stop = if_else(start + grace_adm > max_trt_delay, max_trt_delay, stop),
+      event_num = if_else(start + grace_adm > max_trt_delay, 0, event_num),
       
       # Grace Period Expiry Check
-      stop = if_else(stop > start + grace, start+0.5, stop),
-      event_num = if_else(stop > start + grace, 1, event_num),
+      stop = if_else(stop > start + grace_adm, start+0.5, stop),
+      event_num = if_else(stop > start + grace_adm, 1, event_num),
       
       # Study End (LM_end) Check
       stop = if_else(stop > LM_end, LM_end, stop),
